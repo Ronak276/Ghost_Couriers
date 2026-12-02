@@ -26,11 +26,6 @@ export function Profile() {
         <strong>{displayName}</strong>
         <small>{displaySub}</small>
       </div>
-      {user ? (
-        <Button variant="outline" onClick={async () => { await signOut(); navigate('/auth') }}><LuLogOut /> Sign out</Button>
-      ) : (
-        <Button asChild variant="outline"><Link to="/auth"><LuLogIn /> Sign in</Link></Button>
-      )}
     </div>
 
     <div className="profile-group">
@@ -102,5 +97,13 @@ export function Profile() {
         </div>
       </div>
     </section>
+
+    <div className="profile-section">
+      {user ? (
+        <Button variant="outline" className="wide" onClick={async () => { await signOut(); navigate('/auth') }}><LuLogOut /> Sign out</Button>
+      ) : (
+        <Button asChild className="wide"><Link to="/auth"><LuLogIn /> Sign in or create account</Link></Button>
+      )}
+    </div>
   </div>
 }
