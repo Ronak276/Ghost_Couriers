@@ -29,6 +29,34 @@ const initialState: State = {
   payoutHistory: [],
 }
 const storageKey = 'ghost-couriers:v1'
+const clientIdKey = 'ghost-couriers:client-id'
+
+function getClientId(): string {
+  try {
+    const existing = localStorage.getItem(clientIdKey)
+    if (existing) return existing
+    const id = crypto.randomUUID()
+    localStorage.setItem(clientIdKey, id)
+    return id
+  } catch {
+    return 'default-client'
+  }
+}
+
+function syncCustomerSession(next: State) {
+  if (!supabase) return
+  void supabase.from('customer_sessions').upsert({
+    client_id: getClientId(),
+    address: next.address,
+    saved_addresses: next.savedAddresses,
+    favorites: next.favorites,
+    hidden_restaurants: next.hiddenRestaurants,
+    cart: next.cart,
+    onboarded: next.onboarded,
+    notifications: next.notifications,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'client_id' })
+}
 
 function loadState(): State {
   try { return { ...initialState, ...JSON.parse(localStorage.getItem(storageKey) ?? '{}') } }
@@ -63,18 +91,37 @@ function useStore() {
     async function hydrateFromSupabase() {
       if (!client) return
       try {
-        const [ordersRes, courierRes, methodsRes, payoutsRes, storeRes, itemsRes] = await Promise.all([
+        const [ordersRes, courierRes, methodsRes, payoutsRes, storeRes, itemsRes, sessionRes] = await Promise.all([
           client.from('orders').select('*').order('created_at', { ascending: false }),
           client.from('courier_profiles').select('*').eq('id', 'default-courier').maybeSingle(),
           client.from('payout_methods').select('*').order('created_at', { ascending: false }),
           client.from('payout_records').select('*').order('created_at', { ascending: false }),
           client.from('restaurants').select('id, is_online').eq('id', 'watercourse').maybeSingle(),
           client.from('menu_items').select('restaurant_id, name, price, available'),
+          client.from('customer_sessions').select('*').eq('client_id', getClientId()).maybeSingle(),
         ])
         if (cancelled) return
 
         setState(current => {
           const next = { ...current }
+
+          if (!sessionRes.error && sessionRes.data) {
+            if (sessionRes.data.address) next.address = sessionRes.data.address as Address
+            if (Array.isArray(sessionRes.data.saved_addresses) && sessionRes.data.saved_addresses.length) {
+              next.savedAddresses = sessionRes.data.saved_addresses as Address[]
+            }
+            if (Array.isArray(sessionRes.data.favorites) && sessionRes.data.favorites.length) {
+              next.favorites = sessionRes.data.favorites as string[]
+            }
+            if (Array.isArray(sessionRes.data.hidden_restaurants) && sessionRes.data.hidden_restaurants.length) {
+              next.hiddenRestaurants = sessionRes.data.hidden_restaurants as string[]
+            }
+            if (Array.isArray(sessionRes.data.cart) && sessionRes.data.cart.length && !current.cart.length) {
+              next.cart = sessionRes.data.cart as CartItem[]
+            }
+            if (typeof sessionRes.data.onboarded === 'boolean') next.onboarded = current.onboarded || sessionRes.data.onboarded
+            if (typeof sessionRes.data.notifications === 'boolean') next.notifications = sessionRes.data.notifications
+          }
 
           if (!ordersRes.error && ordersRes.data) {
             next.orders = ordersRes.data.map(row => ({
@@ -161,39 +208,70 @@ function useStore() {
 
   return {
     ...state,
-    finishOnboarding: () => setState(current => ({ ...current, onboarded: true })),
+    finishOnboarding: () => setState(current => {
+      const next = { ...current, onboarded: true }
+      syncCustomerSession(next)
+      return next
+    }),
     saveAddress: (address: Address) => setState(current => {
       const key = (value: Address) => [value.street, value.unit, value.zip].join('|').toLowerCase()
-      return { ...current, address, savedAddresses: [address, ...current.savedAddresses.filter(saved => key(saved) !== key(address))] }
+      const next = { ...current, address, savedAddresses: [address, ...current.savedAddresses.filter(saved => key(saved) !== key(address))] }
+      syncCustomerSession(next)
+      return next
     }),
-    toggleFavorite: (id: string) => setState(current => ({
-      ...current, favorites: current.favorites.includes(id) ? current.favorites.filter(value => value !== id) : [...current.favorites, id],
-    })),
-    setRestaurantHidden: (id: string, hidden: boolean) => setState(current => ({
-      ...current,
-      hiddenRestaurants: hidden
-        ? [...new Set([...current.hiddenRestaurants, id])]
-        : current.hiddenRestaurants.filter(value => value !== id),
-    })),
-    setNotifications: (notifications: boolean) => setState(current => ({ ...current, notifications })),
-    addItems: (items: CartItem[]) => setState(current => ({ ...current, cart: mergeItems(current.cart, items) })),
-    setQuantity: (id: string, quantity: number) => setState(current => ({
-      ...current, cart: current.cart.map(item => item.id === id ? { ...item, quantity } : item).filter(item => item.quantity > 0),
-    })),
-    submitOrder: (id: string, tip: number) => setState(current => {
+    toggleFavorite: (id: string) => setState(current => {
+      const next = {
+        ...current, favorites: current.favorites.includes(id) ? current.favorites.filter(value => value !== id) : [...current.favorites, id],
+      }
+      syncCustomerSession(next)
+      return next
+    }),
+    setRestaurantHidden: (id: string, hidden: boolean) => setState(current => {
+      const next = {
+        ...current,
+        hiddenRestaurants: hidden
+          ? [...new Set([...current.hiddenRestaurants, id])]
+          : current.hiddenRestaurants.filter(value => value !== id),
+      }
+      syncCustomerSession(next)
+      return next
+    }),
+    setNotifications: (notifications: boolean) => setState(current => {
+      const next = { ...current, notifications }
+      syncCustomerSession(next)
+      return next
+    }),
+    addItems: (items: CartItem[]) => setState(current => {
+      const next = { ...current, cart: mergeItems(current.cart, items) }
+      syncCustomerSession(next)
+      return next
+    }),
+    setQuantity: (id: string, quantity: number) => setState(current => {
+      const next = {
+        ...current, cart: current.cart.map(item => item.id === id ? { ...item, quantity } : item).filter(item => item.quantity > 0),
+      }
+      syncCustomerSession(next)
+      return next
+    }),
+    submitOrder: (id: string, tip: number, email = '', paymentMethod = '') => setState(current => {
       if (!current.address || !isDemoAddress(current.address) || !current.cart.length || current.orders.some(order => order.id === id)) return current
       const order = { id, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
       void supabase?.from('orders').insert({
         id: order.id,
+        client_id: getClientId(),
         items: order.items,
         total: order.total,
         tip,
         address: order.address,
+        email: email || null,
+        payment_method: paymentMethod || null,
         restaurant_stage: 'new',
         courier_stage: 'offered',
         created_at: order.created,
       })
-      return { ...current, orders: [order, ...current.orders], cart: [] }
+      const next = { ...current, orders: [order, ...current.orders], cart: [] }
+      syncCustomerSession(next)
+      return next
     }),
     setRestaurantOnline: (restaurantOnline: boolean) => {
       void supabase?.from('restaurants').update({ is_online: restaurantOnline }).eq('id', 'watercourse')
@@ -206,19 +284,19 @@ function useStore() {
     addPartnerRestaurant: (restaurant: Omit<PartnerRestaurant, 'id'>) => setState(current => ({
       ...current, partnerRestaurants: [{ ...restaurant, id: 'partner-' + Date.now() }, ...current.partnerRestaurants],
     })),
-    addPartnerDish: (restaurantId: string, dish: { name: string; price: number }) => {
+    addPartnerDish: (restaurantId: string, dish: { name: string; price: number; category?: string }) => {
       if (!restaurantId.startsWith('partner-')) {
-        void supabase?.from('menu_items').upsert({ restaurant_id: restaurantId, name: dish.name, price: dish.price, category: 'Mains', available: true }, { onConflict: 'restaurant_id,name' })
+        void supabase?.from('menu_items').upsert({ restaurant_id: restaurantId, name: dish.name, price: dish.price, category: dish.category ?? 'Mains', available: true }, { onConflict: 'restaurant_id,name' })
       }
       setState(current => {
         if (restaurantId.startsWith('partner-')) {
           return {
             ...current,
-            partnerRestaurants: current.partnerRestaurants.map(r => r.id === restaurantId ? { ...r, items: [...r.items, dish] } : r),
+            partnerRestaurants: current.partnerRestaurants.map(r => r.id === restaurantId ? { ...r, items: [...r.items, { name: dish.name, price: dish.price }] } : r),
           }
         }
         const existing = current.customDishes[restaurantId] ?? []
-        return { ...current, customDishes: { ...current.customDishes, [restaurantId]: [...existing, dish] } }
+        return { ...current, customDishes: { ...current.customDishes, [restaurantId]: [...existing, { name: dish.name, price: dish.price }] } }
       })
     },
     toggleDishAvailable: (restaurantId: string, dishName: string) => setState(current => {

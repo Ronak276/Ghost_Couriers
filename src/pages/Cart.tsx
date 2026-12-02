@@ -77,7 +77,7 @@ export function Cart({ checkout = false }: { checkout?: boolean }) {
     if (!addressReady || !emailReady || !payment || submitting.current) return
     submitting.current = true
     const id = crypto.randomUUID()
-    submitOrder(id, tip)
+    submitOrder(id, tip, email.trim(), payment)
     navigate('/orders/' + id, { replace: true })
   }}>
     {screenBar(step === 'Review' ? 'Review your order' : step)}

@@ -32,6 +32,7 @@ create table if not exists public.menu_items (
 -- 3. Orders
 create table if not exists public.orders (
   id text primary key,
+  client_id text,
   items jsonb not null,
   total integer not null,
   tip integer not null default 0,
@@ -41,6 +42,19 @@ create table if not exists public.orders (
   restaurant_stage text not null default 'new' check (restaurant_stage in ('new', 'preparing', 'ready', 'completed', 'rejected')),
   courier_stage text not null default 'offered' check (courier_stage in ('offered', 'to_pickup', 'picked_up', 'delivered')),
   created_at bigint not null
+);
+
+-- 3b. Customer Sessions (addresses, favorites, hidden restaurants, cart, preferences)
+create table if not exists public.customer_sessions (
+  client_id text primary key,
+  address jsonb,
+  saved_addresses jsonb not null default '[]'::jsonb,
+  favorites text[] not null default '{}',
+  hidden_restaurants text[] not null default '{}',
+  cart jsonb not null default '[]'::jsonb,
+  onboarded boolean not null default false,
+  notifications boolean not null default false,
+  updated_at timestamptz not null default now()
 );
 
 -- 4. Courier Profiles
@@ -78,6 +92,7 @@ create table if not exists public.payout_records (
 alter table public.restaurants enable row level security;
 alter table public.menu_items enable row level security;
 alter table public.orders enable row level security;
+alter table public.customer_sessions enable row level security;
 alter table public.courier_profiles enable row level security;
 alter table public.payout_methods enable row level security;
 alter table public.payout_records enable row level security;
@@ -93,6 +108,9 @@ create policy "Allow public all menu_items" on public.menu_items for all using (
 
 drop policy if exists "Allow public all orders" on public.orders;
 create policy "Allow public all orders" on public.orders for all using (true) with check (true);
+
+drop policy if exists "Allow public all customer_sessions" on public.customer_sessions;
+create policy "Allow public all customer_sessions" on public.customer_sessions for all using (true) with check (true);
 
 drop policy if exists "Allow public all courier_profiles" on public.courier_profiles;
 create policy "Allow public all courier_profiles" on public.courier_profiles for all using (true) with check (true);

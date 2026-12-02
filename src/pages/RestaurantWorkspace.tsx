@@ -91,7 +91,7 @@ export function RestaurantWorkspace() {
     event.preventDefault()
     const cents = Math.round(Number(dishPrice) * 100)
     if (!dishName.trim() || !cents) return
-    addPartnerDish(restaurantId, { name: dishName.trim(), price: cents })
+    addPartnerDish(restaurantId, { name: dishName.trim(), price: cents, category: newDishCategory })
     setDishName(''); setDishPrice(''); setDishTargetId(null)
   }
 
