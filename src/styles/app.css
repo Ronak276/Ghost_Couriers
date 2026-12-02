@@ -401,6 +401,14 @@ input[type=checkbox],input[type=radio]{accent-color:var(--orange)}
 .stripe-card-box{display:grid;gap:8px}
 .stripe-element-wrap{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fffaf5}
 .stripe-test-hint{font-size:.78rem;color:var(--muted)}
+.payment-success-screen{display:grid;justify-items:center;text-align:center;gap:12px;padding-top:42px}
+.payment-success-badge{width:68px;height:68px;border-radius:50%;display:grid;place-items:center;background:#e5f5eb;color:#1b7a43;font-size:2rem;box-shadow:0 8px 20px #1b7a4320}
+.payment-success-sub{max-width:30ch;font-size:.92rem;color:var(--muted);line-height:1.45}
+.payment-success-card{width:100%;text-align:left;display:grid;gap:10px;margin-top:8px}
+.payment-success-card>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:.9rem}
+.payment-success-card span{color:var(--muted)}
+.payment-success-card strong{color:var(--ink);text-align:right}
+.payment-success-actions{width:100%;display:grid;gap:10px;margin-top:10px}
 .order-track-screen{display:grid}
 .order-track-hero{position:relative;height:240px;overflow:hidden;border-radius:0 0 24px 24px;border-bottom:1px solid var(--line)}
 .tracking-map{position:relative;width:100%;height:100%;background:#ebe4da}

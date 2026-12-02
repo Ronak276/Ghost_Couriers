@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
-import { LuBanknote, LuChevronLeft, LuCreditCard, LuMail, LuMapPin, LuMinus, LuPlus, LuShoppingBag, LuSmartphone, LuTrash2 } from 'react-icons/lu'
+import { LuBanknote, LuCheck, LuChevronLeft, LuCreditCard, LuMail, LuMapPin, LuMinus, LuPlus, LuShoppingBag, LuSmartphone, LuTrash2 } from 'react-icons/lu'
 import { motion, useReducedMotion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -38,6 +38,7 @@ function CartInner({ checkout = false }: { checkout?: boolean }) {
   const [stripePm, setStripePm] = useState<{ id: string; label: string } | null>(null)
   const [cardError, setCardError] = useState('')
   const [placing, setPlacing] = useState(false)
+  const [placedOrder, setPlacedOrder] = useState<{ id: string; total: number; paymentLabel: string; restaurant: string; street: string } | null>(null)
   const [direction, setDirection] = useState(1)
   const [params, setParams] = useSearchParams()
   const reduce = useReducedMotion()
@@ -60,6 +61,38 @@ function CartInner({ checkout = false }: { checkout?: boolean }) {
     <h1>{heading}</h1>
     <span className="screen-bar-spacer" aria-hidden="true" />
   </header>
+  if (placedOrder) {
+    return (
+      <motion.div
+        className="detail payment-success-screen"
+        initial={reduce ? false : { opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: reduce ? 0 : 0.28 }}
+      >
+        <motion.div
+          className="payment-success-badge"
+          aria-hidden="true"
+          initial={reduce ? false : { scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 260, damping: 18, delay: reduce ? 0 : 0.08 }}
+        >
+          <LuCheck />
+        </motion.div>
+        <p className="eyebrow">ORDER #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
+        <h1>Payment successful</h1>
+        <p className="payment-success-sub">Your order from <strong>{placedOrder.restaurant}</strong> is confirmed and sent to the kitchen.</p>
+        <div className="checkout-card payment-success-card">
+          <div><span>Amount paid</span><strong>{money(placedOrder.total)}</strong></div>
+          <div><span>Payment</span><strong>{placedOrder.paymentLabel}</strong></div>
+          <div><span>Delivering to</span><strong>{placedOrder.street}</strong></div>
+        </div>
+        <div className="payment-success-actions">
+          <Button className="wide" onClick={() => navigate('/orders/' + placedOrder.id, { replace: true })}>Track live order</Button>
+          <Button variant="outline" className="wide" onClick={() => navigate('/customer', { replace: true })}>Back to home</Button>
+        </div>
+      </motion.div>
+    )
+  }
   if (!cart.length) return <div className="detail cart-screen">{screenBar('Your cart')}<div className="empty"><LuShoppingBag /><h2>Your cart is empty</h2><p>Find something good from a Denver kitchen.</p><Button asChild><Link to="/explore">Browse restaurants</Link></Button></div></div>
   const firstRestaurant = restaurants.find(r => r.name === cart[0].restaurant)
   const items = <div className="list">{cart.map(item => {
@@ -137,8 +170,13 @@ function CartInner({ checkout = false }: { checkout?: boolean }) {
         paymentLabel = `${stripePm.label} · Stripe Test`
       }
     }
+    const restaurantName = cart[0]?.restaurant ?? 'Ghost Couriers'
+    const street = address?.street ?? ''
     submitOrder(id, tip, email.trim(), paymentLabel)
-    navigate('/orders/' + id, { replace: true })
+    setPlacedOrder({ id, total: values.total, paymentLabel, restaurant: restaurantName, street })
+    setPlacing(false)
+    document.querySelector('.phone-scroll')?.scrollTo(0, 0)
+    window.scrollTo(0, 0)
   }}>
     {screenBar(step === 'Review' ? 'Review your order' : step)}
     <div className="checkout-progress" aria-label={`Step ${index + 1} of ${steps.length}`}>{steps.map((name, part) => <span key={name} className={part <= index ? 'filled' : ''} />)}</div>
