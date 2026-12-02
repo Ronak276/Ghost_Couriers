@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
-import { LuCheck, LuChevronLeft, LuClipboardList, LuClock3, LuCreditCard, LuHouse, LuPlus, LuSettings, LuStore, LuUtensils, LuWallet, LuX } from 'react-icons/lu'
+import { LuCheck, LuChevronLeft, LuClipboardList, LuClock3, LuCreditCard, LuHouse, LuPlus, LuRefreshCw, LuSettings, LuStore, LuUtensils, LuWallet, LuX } from 'react-icons/lu'
 import { RoleIntro } from '@/components/navigation/RoleIntro'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,7 +36,14 @@ export function RestaurantWorkspace() {
     orders, restaurantOnline, setRestaurantOnline, restaurantOrderStages, setRestaurantOrderStage,
     customDishes, addPartnerDish, unavailableDishes, toggleDishAvailable,
     payoutMethods, selectedPayoutId, selectPayoutMethod, addPayoutMethod, payoutHistory, requestPayout,
+    refreshOrders, syncActiveShipdayOrders,
   } = useDelivery()
+
+  useEffect(() => {
+    void refreshOrders()
+    const timer = window.setInterval(() => { void refreshOrders() }, 20000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const activeStore = restaurants[0]
   const extraSampleDishes = [
@@ -214,18 +221,26 @@ export function RestaurantWorkspace() {
         </>}
 
         {tab === 'orders' && <>
-          <div className="role-filter-pills">
-            {(['new', 'preparing', 'ready', 'completed'] as RestaurantOrderStage[]).map(stage => (
-              <button key={stage} type="button" className={orderFilter === stage ? 'active' : ''} onClick={() => setOrderFilter(stage)}>
-                {stage.charAt(0).toUpperCase() + stage.slice(1)} ({allOrders.filter(o => getStage(o.id) === stage).length})
-              </button>
-            ))}
+          <div className="role-section-head">
+            <div className="role-filter-pills">
+              {(['new', 'preparing', 'ready', 'completed'] as RestaurantOrderStage[]).map(stage => (
+                <button key={stage} type="button" className={orderFilter === stage ? 'active' : ''} onClick={() => setOrderFilter(stage)}>
+                  {stage.charAt(0).toUpperCase() + stage.slice(1)} ({allOrders.filter(o => getStage(o.id) === stage).length})
+                </button>
+              ))}
+            </div>
+            <Button variant="outline" size="icon" aria-label="Sync Shipday orders" onClick={() => void syncActiveShipdayOrders()}><LuRefreshCw /></Button>
           </div>
           {filteredOrders.length ? filteredOrders.map(order => {
             const stage = getStage(order.id)
+            const shipdayOrderId = 'shipdayOrderId' in order ? order.shipdayOrderId : null
+            const shipdayStatus = 'shipdayStatus' in order ? order.shipdayStatus : null
             return <div className="role-card" key={order.id}>
               <div className="role-card-head">
-                <div><strong>Order #{order.id.slice(0, 8).toUpperCase()}</strong><small>{order.address.street}</small></div>
+                <div>
+                  <strong>Order #{order.id.slice(0, 8).toUpperCase()}{shipdayOrderId ? ` · Shipday #${shipdayOrderId}` : ''}</strong>
+                  <small>{order.address.street}{shipdayStatus ? ` · Shipday: ${shipdayStatus}` : ''}</small>
+                </div>
                 <strong>{money(order.total)}</strong>
               </div>
               <div className="role-order-items">

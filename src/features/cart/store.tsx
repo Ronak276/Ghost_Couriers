@@ -4,7 +4,19 @@ import { supabase } from '@/lib/supabase'
 import { restaurants as staticRestaurants, type Restaurant } from '@/features/catalog/catalog'
 export type Address = { street: string; unit: string; zip: string; instructions: string }
 export type CartItem = { id: string; restaurant: string; name: string; amount: number; quantity: number; option: string; notes: string }
-export type Order = { id: string; clientId?: string | null; items: CartItem[]; total: number; address: Address; created: number }
+export type Order = {
+  id: string
+  clientId?: string | null
+  items: CartItem[]
+  total: number
+  address: Address
+  created: number
+  shipdayOrderId?: number | null
+  shipdayStatus?: string | null
+  trackingUrl?: string | null
+  courierName?: string | null
+  courierPhone?: string | null
+}
 export type PartnerRestaurant = { id: string; name: string; cuisine: string; description: string; image: string; minutes: string; hours: string; items: { name: string; price: number }[] }
 export type RestaurantOrderStage = 'new' | 'preparing' | 'ready' | 'completed' | 'rejected'
 export type CourierTripStage = 'offered' | 'to_pickup' | 'picked_up' | 'delivered'
@@ -43,6 +55,49 @@ function getClientId(userId?: string | null): string {
   } catch {
     return 'default-client'
   }
+}
+
+const restaurantAddresses: Record<string, { address: string; phone: string }> = {
+  'Watercourse Foods': { address: '837 E 17th Ave, Denver, CO 80218', phone: '+13038327313' },
+  'City, O’ City': { address: '206 E 13th Ave, Denver, CO 80203', phone: '+13038316443' },
+  'Bourbon Grill': { address: '571 E Colfax Ave, Denver, CO 80203', phone: '+13033553821' },
+  'Poke Club': { address: '1420 Larimer St, Denver, CO 80202', phone: '+17204293989' },
+  'Pit Fiend Barbecue': { address: '2826 Larimer St, Denver, CO 80205', phone: '+17204293989' },
+  'Sub Culture': { address: '1300 Pennsylvania St, Denver, CO 80203', phone: '+13038327827' },
+  'Stowaway Kitchen': { address: '2528 Walnut St, Denver, CO 80205', phone: '+17205355525' },
+  'Mint Indian Restaurant': { address: '1451 Wazee St, Denver, CO 80202', phone: '+13032956468' },
+  'The Corner Beet': { address: '1401 Ogden St, Denver, CO 80218', phone: '+13038610300' },
+  'Brooklyn’s Finest Pizza': { address: '825 16th St Mall, Denver, CO 80202', phone: '+13039535400' },
+  'Jelly': { address: '600 E 13th Ave, Denver, CO 80203', phone: '+13038316301' },
+  'Izzio Bakery & Café': { address: '2669 Larimer St, Denver, CO 80205', phone: '+17204293989' },
+}
+
+function mapOrdersFromRows(rows: Record<string, unknown>[]): {
+  orders: Order[]
+  rStages: Record<string, RestaurantOrderStage>
+  cStages: Record<string, CourierTripStage>
+} {
+  const rStages: Record<string, RestaurantOrderStage> = {}
+  const cStages: Record<string, CourierTripStage> = {}
+  const orders: Order[] = rows.map(row => {
+    const id = row.id as string
+    if (row.restaurant_stage) rStages[id] = row.restaurant_stage as RestaurantOrderStage
+    if (row.courier_stage) cStages[id] = row.courier_stage as CourierTripStage
+    return {
+      id,
+      clientId: (row.client_id as string | null) ?? null,
+      items: (row.items ?? []) as CartItem[],
+      total: Number(row.total),
+      address: row.address as Address,
+      created: Number(row.created_at),
+      shipdayOrderId: row.shipday_order_id != null ? Number(row.shipday_order_id) : null,
+      shipdayStatus: (row.shipday_status as string | null) ?? null,
+      trackingUrl: (row.tracking_url as string | null) ?? null,
+      courierName: (row.courier_name as string | null) ?? null,
+      courierPhone: (row.courier_phone as string | null) ?? null,
+    }
+  })
+  return { orders, rStages, cStages }
 }
 
 function runMutation(query: PromiseLike<{ error: { message: string } | null }> | undefined, label: string) {
@@ -180,22 +235,10 @@ function useStore() {
           }
 
           if (!ordersRes.error && ordersRes.data) {
-            next.orders = ordersRes.data.map(row => ({
-              id: row.id as string,
-              clientId: (row.client_id as string | null) ?? null,
-              items: (row.items ?? []) as CartItem[],
-              total: Number(row.total),
-              address: row.address as Address,
-              created: Number(row.created_at),
-            }))
-            const rStages: Record<string, RestaurantOrderStage> = {}
-            const cStages: Record<string, CourierTripStage> = {}
-            for (const row of ordersRes.data) {
-              if (row.restaurant_stage) rStages[row.id as string] = row.restaurant_stage as RestaurantOrderStage
-              if (row.courier_stage) cStages[row.id as string] = row.courier_stage as CourierTripStage
-            }
-            next.restaurantOrderStages = { ...current.restaurantOrderStages, ...rStages }
-            next.courierTripStages = { ...current.courierTripStages, ...cStages }
+            const mapped = mapOrdersFromRows(ordersRes.data as Record<string, unknown>[])
+            next.orders = mapped.orders
+            next.restaurantOrderStages = { ...current.restaurantOrderStages, ...mapped.rStages }
+            next.courierTripStages = { ...current.courierTripStages, ...mapped.cStages }
           }
 
           if (!courierRes.error && courierRes.data) {
@@ -280,10 +323,55 @@ function useStore() {
     [state.orders, activeClientId],
   )
 
+  async function refreshOrders() {
+    if (!supabase) return
+    const { data, error } = await supabase.from('orders').select('*').order('created_at', { ascending: false })
+    if (error || !data) return
+    const mapped = mapOrdersFromRows(data as Record<string, unknown>[])
+    setState(current => ({
+      ...current,
+      orders: mapped.orders,
+      restaurantOrderStages: { ...current.restaurantOrderStages, ...mapped.rStages },
+      courierTripStages: { ...current.courierTripStages, ...mapped.cStages },
+    }))
+  }
+
+  async function refreshOrderStatus(orderId: string) {
+    if (!supabase) return null
+    const orderNumber = `GC-${orderId.slice(0, 8).toUpperCase()}`
+    const { data, error } = await supabase.functions.invoke('shipday-sync', {
+      body: { action: 'get_order_status', orderId, orderNumber },
+    })
+    if (error || !data || data.error) return null
+    setState(current => ({
+      ...current,
+      orders: current.orders.map(o => o.id === orderId ? {
+        ...o,
+        shipdayOrderId: data.shipdayOrderId ?? o.shipdayOrderId,
+        shipdayStatus: data.shipdayStatus ?? o.shipdayStatus,
+        trackingUrl: data.trackingUrl ?? o.trackingUrl,
+        courierName: data.courierName ?? o.courierName,
+        courierPhone: data.courierPhone ?? o.courierPhone,
+      } : o),
+      restaurantOrderStages: data.restaurantStage ? { ...current.restaurantOrderStages, [orderId]: data.restaurantStage } : current.restaurantOrderStages,
+      courierTripStages: data.courierStage ? { ...current.courierTripStages, [orderId]: data.courierStage } : current.courierTripStages,
+    }))
+    return data
+  }
+
+  async function syncActiveShipdayOrders() {
+    if (!supabase) return
+    await supabase.functions.invoke('shipday-sync', { body: { action: 'sync_active' } })
+    await refreshOrders()
+  }
+
   return {
     ...state,
     customerOrders,
     user,
+    refreshOrders,
+    refreshOrderStatus,
+    syncActiveShipdayOrders,
     signOut: async () => {
       await supabase?.auth.signOut()
       setUser(null)
@@ -338,6 +426,13 @@ function useStore() {
       if (!current.address || !isDemoAddress(current.address) || !current.cart.length || current.orders.some(order => order.id === id)) return current
       const clientId = getClientId(user?.id)
       const order: Order = { id, clientId, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
+      const orderTotals = totals(current.cart, tip)
+      const orderEmail = email || user?.email || ''
+      const restName = current.cart[0]?.restaurant ?? 'Watercourse Foods'
+      const restMeta = restaurantAddresses[restName] ?? { address: '837 E 17th Ave, Denver, CO 80218', phone: '+17204293989' }
+      const customerAddress = [current.address.street, current.address.unit, `Denver, CO ${current.address.zip}`].filter(Boolean).join(', ')
+      const orderNumber = `GC-${id.slice(0, 8).toUpperCase()}`
+
       runMutation(
         supabase?.from('orders').upsert({
           id: order.id,
@@ -346,7 +441,7 @@ function useStore() {
           total: order.total,
           tip,
           address: order.address,
-          email: email || user?.email || null,
+          email: orderEmail || null,
           payment_method: paymentMethod || null,
           restaurant_stage: 'new',
           courier_stage: 'offered',
@@ -354,6 +449,55 @@ function useStore() {
         }, { onConflict: 'id' }),
         'orders.upsert',
       )
+
+      if (supabase) {
+        void supabase.functions.invoke('shipday-sync', {
+          body: {
+            action: 'create_order',
+            orderId: id,
+            orderNumber,
+            order: {
+              orderNumber,
+              customerName: (user?.user_metadata?.full_name as string | undefined) || orderEmail.split('@')[0] || 'Ghost Couriers Customer',
+              customerAddress,
+              customerEmailAddress: orderEmail || 'customer@ghostcouriers.com',
+              customerPhoneNumber: '+17204293989',
+              restaurantName: restName,
+              restaurantAddress: restMeta.address,
+              restaurantPhoneNumber: restMeta.phone,
+              orderItem: current.cart.map(item => ({
+                name: item.name,
+                detail: [item.option, item.notes].filter(Boolean).join(' · '),
+                quantity: item.quantity,
+                unitPrice: Number((item.amount / 100).toFixed(2)),
+              })),
+              deliveryFee: Number((orderTotals.fee / 100).toFixed(2)),
+              tips: Number((tip / 100).toFixed(2)),
+              tax: Number((orderTotals.tax / 100).toFixed(2)),
+              totalOrderCost: Number((orderTotals.total / 100).toFixed(2)),
+              paymentMethod: paymentMethod.toLowerCase().includes('cash') ? 'CASH' : 'CARD',
+              deliveryInstruction: current.address.instructions || '',
+            },
+          },
+        }).then(({ data, error }) => {
+          if (error || !data || data.error) {
+            if (error || data?.error) console.warn('[Shipday create_order]', error?.message ?? data?.error)
+            return
+          }
+          setState(latest => ({
+            ...latest,
+            orders: latest.orders.map(o => o.id === id ? {
+              ...o,
+              shipdayOrderId: data.shipdayOrderId ?? null,
+              shipdayStatus: data.shipdayStatus ?? 'NOT_ASSIGNED',
+              trackingUrl: data.trackingUrl ?? null,
+              courierName: data.courierName ?? null,
+              courierPhone: data.courierPhone ?? null,
+            } : o),
+          }))
+        })
+      }
+
       const next = { ...current, orders: [order, ...current.orders], cart: [] }
       syncCustomerSession(next, user?.id)
       return next

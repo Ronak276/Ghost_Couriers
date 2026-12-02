@@ -41,8 +41,20 @@ create table if not exists public.orders (
   payment_method text,
   restaurant_stage text not null default 'new' check (restaurant_stage in ('new', 'preparing', 'ready', 'completed', 'rejected')),
   courier_stage text not null default 'offered' check (courier_stage in ('offered', 'to_pickup', 'picked_up', 'delivered')),
+  shipday_order_id bigint,
+  shipday_status text,
+  tracking_url text,
+  courier_name text,
+  courier_phone text,
   created_at bigint not null
 );
+
+-- Additive Shipday columns for existing deployments
+alter table public.orders add column if not exists shipday_order_id bigint;
+alter table public.orders add column if not exists shipday_status text;
+alter table public.orders add column if not exists tracking_url text;
+alter table public.orders add column if not exists courier_name text;
+alter table public.orders add column if not exists courier_phone text;
 
 -- 3b. Customer Sessions (addresses, favorites, hidden restaurants, cart, preferences)
 create table if not exists public.customer_sessions (

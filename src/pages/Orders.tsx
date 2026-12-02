@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { LuBike, LuCheck, LuChevronLeft, LuChevronRight, LuClock3, LuHouse, LuMapPin, LuPhone, LuReceiptText, LuStar, LuStore, LuUtensils } from 'react-icons/lu'
+import { LuBike, LuCheck, LuChevronLeft, LuChevronRight, LuClock3, LuExternalLink, LuHouse, LuMapPin, LuPhone, LuReceiptText, LuRefreshCw, LuStar, LuStore, LuUtensils } from 'react-icons/lu'
 import { Button } from '@/components/ui/button'
 import { media, money } from '@/features/catalog/catalog'
 import { useDelivery } from '@/features/cart/store'
@@ -8,9 +8,28 @@ import { useDelivery } from '@/features/cart/store'
 const statuses = [
   { label: 'Confirmed', headline: 'Order confirmed', sub: 'Restaurant has received your order', eta: '25 mins', Icon: LuCheck },
   { label: 'Preparing', headline: 'Preparing your food', sub: 'Chef is freshly packing your meal', eta: '18 mins', Icon: LuUtensils },
-  { label: 'Out for delivery', headline: 'Alex is on the way', sub: 'Picked up order · heading to your location', eta: '7 mins', Icon: LuBike },
+  { label: 'Out for delivery', headline: 'Courier is on the way', sub: 'Picked up order · heading to your location', eta: '7 mins', Icon: LuBike },
   { label: 'Delivered', headline: 'Order delivered', sub: 'Enjoy your meal!', eta: 'Arrived', Icon: LuHouse },
 ] as const
+
+function mapShipdayStep(shipdayStatus: string): { step: number; headline?: string; sub?: string; label: string } {
+  switch (shipdayStatus) {
+    case 'ALREADY_DELIVERED':
+      return { step: 3, headline: 'Order delivered', sub: 'Delivered via Shipday', label: 'Delivered' }
+    case 'PICKED_UP':
+    case 'READY_TO_DELIVER':
+      return { step: 2, headline: 'Out for delivery', sub: 'Courier picked up your order and is heading to you', label: 'Out for delivery' }
+    case 'STARTED':
+      return { step: 1, headline: 'Courier heading to restaurant', sub: 'Driver is on the way to pick up your order', label: 'Preparing' }
+    case 'NOT_STARTED_YET':
+      return { step: 1, headline: 'Courier assigned', sub: 'Restaurant is preparing your order for pickup', label: 'Preparing' }
+    case 'FAILED_DELIVERY':
+      return { step: 3, headline: 'Delivery issue', sub: 'Please contact Ghost Couriers support', label: 'Issue' }
+    case 'NOT_ASSIGNED':
+    default:
+      return { step: 0, headline: 'Order confirmed', sub: 'Waiting for Shipday courier assignment', label: 'Confirmed' }
+  }
+}
 
 const date = (timestamp: number) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Denver' }).format(timestamp)
 
@@ -63,24 +82,36 @@ function LiveTrackingMap({ progress, restaurantName, address, active }: { progre
 
 export function Orders({ detail = false }: { detail?: boolean }) {
   const { id } = useParams()
-  const { customerOrders: orders, addItems, restaurants } = useDelivery()
+  const { customerOrders: orders, addItems, restaurants, refreshOrderStatus } = useDelivery()
   const navigate = useNavigate()
   const [now, setNow] = useState(Date.now)
   const [manualStep, setManualStep] = useState<number | null>(null)
+  const [syncing, setSyncing] = useState(false)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
   const status = (created: number) => Math.max(0, Math.min(3, Math.floor((now - created) / 10000)))
   const order = orders.find(value => value.id === id)
+  useEffect(() => {
+    if (!detail || !order || order.shipdayStatus === 'ALREADY_DELIVERED') return
+    void refreshOrderStatus(order.id)
+    const poll = window.setInterval(() => { void refreshOrderStatus(order.id) }, 15000)
+    return () => window.clearInterval(poll)
+  }, [detail, order?.id, order?.shipdayStatus])
   if (detail && order) {
-    const currentStep = manualStep ?? status(order.created)
+    const shipdayMapped = order.shipdayStatus ? mapShipdayStep(order.shipdayStatus) : null
+    const currentStep = manualStep ?? shipdayMapped?.step ?? status(order.created)
     const stepInfo = statuses[currentStep]
+    const headline = manualStep === null && shipdayMapped?.headline ? shipdayMapped.headline : stepInfo.headline
+    const subtext = manualStep === null && shipdayMapped?.sub ? shipdayMapped.sub : stepInfo.sub
     const autoProgress = Math.min(1, Math.max(0.06, (now - order.created) / 30000))
     const stepProgress = [0.06, 0.28, 0.66, 1][currentStep]
-    const routeProgress = manualStep !== null ? stepProgress : (currentStep === 3 ? 1 : autoProgress)
+    const routeProgress = (manualStep !== null || shipdayMapped) ? stepProgress : (currentStep === 3 ? 1 : autoProgress)
     const restaurantName = order.items[0]?.restaurant ?? 'Restaurant'
     const fullAddress = [order.address.street, order.address.unit, order.address.zip].filter(Boolean).join(', ')
+    const riderName = order.courierName || 'Alex M.'
+    const riderTel = order.courierPhone || '+17204293989'
 
     return (
       <div className="order-track-screen">
@@ -96,10 +127,30 @@ export function Orders({ detail = false }: { detail?: boolean }) {
           <div className="order-status-card">
             <div className="order-status-head">
               <div>
-                <p className="eyebrow">ORDER #{order.id.slice(0, 8).toUpperCase()}</p>
-                <h1>{stepInfo.headline}</h1>
-                <p className="order-status-sub">{stepInfo.sub}</p>
+                <p className="eyebrow">
+                  ORDER #{order.id.slice(0, 8).toUpperCase()}
+                  {order.shipdayOrderId ? ` · SHIPDAY #${order.shipdayOrderId}` : ''}
+                </p>
+                <h1>{headline}</h1>
+                <p className="order-status-sub">
+                  {subtext}
+                  {order.shipdayStatus ? ` · Status: ${order.shipdayStatus}` : ''}
+                </p>
               </div>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Refresh order status"
+                disabled={syncing}
+                onClick={async () => {
+                  setSyncing(true)
+                  setManualStep(null)
+                  await refreshOrderStatus(order.id)
+                  setSyncing(false)
+                }}
+              >
+                <LuRefreshCw />
+              </Button>
             </div>
             <div className="order-step-bar" role="group" aria-label="Order progress">
               <div className="order-step-track" aria-hidden="true">
@@ -127,11 +178,16 @@ export function Orders({ detail = false }: { detail?: boolean }) {
           <div className="order-rider-card">
             <img className="order-rider-photo" src="/media/ghost-rider.png" alt="" />
             <div className="order-rider-info">
-              <strong>Alex M. · Delivery Partner</strong>
-              <small><LuStar className="rider-star" /> 4.9 · {currentStep >= 2 ? 'On the way on bike' : 'Assigned to your order'}</small>
+              <strong>{riderName} · Delivery Partner</strong>
+              <small><LuStar className="rider-star" /> 4.9 · {currentStep >= 2 ? 'On the way' : order.courierName ? 'Assigned in Shipday' : 'Awaiting courier'}</small>
             </div>
-            <Button asChild variant="outline" size="icon" aria-label="Call delivery partner"><a href="tel:+17204293989"><LuPhone /></a></Button>
+            <Button asChild variant="outline" size="icon" aria-label="Call delivery partner"><a href={`tel:${riderTel}`}><LuPhone /></a></Button>
           </div>
+          {order.trackingUrl && (
+            <Button asChild variant="outline" className="wide">
+              <a href={order.trackingUrl} target="_blank" rel="noreferrer"><LuExternalLink /> Open live Shipday tracking</a>
+            </Button>
+          )}
 
           <div className="list">
             <div className="list-row">
@@ -161,8 +217,8 @@ export function Orders({ detail = false }: { detail?: boolean }) {
     </header>
     {orders.length ? <div className="list">
     {orders.map(value => {
-      const stepIndex = status(value.created)
-      const stepLabel = statuses[stepIndex].label
+      const stepIndex = value.shipdayStatus ? mapShipdayStep(value.shipdayStatus).step : status(value.created)
+      const stepLabel = value.shipdayStatus ? mapShipdayStep(value.shipdayStatus).label : statuses[stepIndex].label
       const firstItem = value.items[0]
       const restaurant = restaurants.find(r => r.name === firstItem?.restaurant)
       const itemSummary = value.items.map(item => `${item.quantity} × ${item.name}`).join(', ')

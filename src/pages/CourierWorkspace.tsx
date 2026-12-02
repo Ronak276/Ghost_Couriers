@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, useReducedMotion } from 'motion/react'
 import { LuBike, LuCheck, LuChevronLeft, LuCreditCard, LuHistory, LuHouse, LuMapPin, LuNavigation, LuPhone, LuPlus, LuShieldCheck, LuUserRound, LuWallet } from 'react-icons/lu'
@@ -34,8 +34,14 @@ export function CourierWorkspace() {
   const {
     orders, courierOnline, setCourierOnline, courierTripStages, setCourierTripStage,
     courierProfile, updateCourierProfile, payoutMethods, selectedPayoutId, selectPayoutMethod,
-    addPayoutMethod, payoutHistory, requestPayout,
+    addPayoutMethod, payoutHistory, requestPayout, refreshOrders,
   } = useDelivery()
+
+  useEffect(() => {
+    void refreshOrders()
+    const timer = window.setInterval(() => { void refreshOrders() }, 20000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const [introDone, setIntroDone] = useState(false)
   const [tab, setTab] = useState<Tab>('home')
