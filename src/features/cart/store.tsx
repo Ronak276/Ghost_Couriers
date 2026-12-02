@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { supabase } from '@/lib/supabase'
+import { restaurants as staticRestaurants } from '@/features/catalog/catalog'
 export type Address = { street: string; unit: string; zip: string; instructions: string }
 export type CartItem = { id: string; restaurant: string; name: string; amount: number; quantity: number; option: string; notes: string }
 export type Order = { id: string; items: CartItem[]; total: number; address: Address; created: number }
@@ -52,6 +54,111 @@ function mergeItems(cart: CartItem[], items: CartItem[]) {
 function useStore() {
   const [state, setState] = useState(loadState)
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Session state stays available. */ } }, [state])
+
+  useEffect(() => {
+    const client = supabase
+    if (!client) return
+    let cancelled = false
+
+    async function hydrateFromSupabase() {
+      if (!client) return
+      try {
+        const [ordersRes, courierRes, methodsRes, payoutsRes, storeRes, itemsRes] = await Promise.all([
+          client.from('orders').select('*').order('created_at', { ascending: false }),
+          client.from('courier_profiles').select('*').eq('id', 'default-courier').maybeSingle(),
+          client.from('payout_methods').select('*').order('created_at', { ascending: false }),
+          client.from('payout_records').select('*').order('created_at', { ascending: false }),
+          client.from('restaurants').select('id, is_online').eq('id', 'watercourse').maybeSingle(),
+          client.from('menu_items').select('restaurant_id, name, price, available'),
+        ])
+        if (cancelled) return
+
+        setState(current => {
+          const next = { ...current }
+
+          if (!ordersRes.error && ordersRes.data) {
+            next.orders = ordersRes.data.map(row => ({
+              id: row.id as string,
+              items: (row.items ?? []) as CartItem[],
+              total: Number(row.total),
+              address: row.address as Address,
+              created: Number(row.created_at),
+            }))
+            const rStages: Record<string, RestaurantOrderStage> = {}
+            const cStages: Record<string, CourierTripStage> = {}
+            for (const row of ordersRes.data) {
+              if (row.restaurant_stage) rStages[row.id as string] = row.restaurant_stage as RestaurantOrderStage
+              if (row.courier_stage) cStages[row.id as string] = row.courier_stage as CourierTripStage
+            }
+            next.restaurantOrderStages = { ...current.restaurantOrderStages, ...rStages }
+            next.courierTripStages = { ...current.courierTripStages, ...cStages }
+          }
+
+          if (!courierRes.error && courierRes.data) {
+            next.courierProfile = {
+              name: courierRes.data.name,
+              phone: courierRes.data.phone,
+              vehicle: courierRes.data.vehicle,
+              plate: courierRes.data.plate,
+              verified: Boolean(courierRes.data.verified),
+            }
+            next.courierOnline = Boolean(courierRes.data.is_online)
+          }
+
+          if (!methodsRes.error && methodsRes.data?.length) {
+            next.payoutMethods = methodsRes.data.map(m => ({
+              id: m.id as string,
+              kind: m.kind as 'bank' | 'upi',
+              label: m.label as string,
+              detail: m.detail as string,
+            }))
+            if (!next.payoutMethods.some(m => m.id === next.selectedPayoutId)) {
+              next.selectedPayoutId = next.payoutMethods[0].id
+            }
+          }
+
+          if (!payoutsRes.error && payoutsRes.data) {
+            next.payoutHistory = payoutsRes.data.map(p => ({
+              id: p.id as string,
+              role: p.role as 'restaurant' | 'courier',
+              amount: Number(p.amount),
+              method: p.method as string,
+              created: Number(p.created_at),
+              status: p.status as 'Settled' | 'Processing',
+            }))
+          }
+
+          if (!storeRes.error && storeRes.data) {
+            next.restaurantOnline = Boolean(storeRes.data.is_online)
+          }
+
+          if (!itemsRes.error && itemsRes.data) {
+            const unavailable: string[] = []
+            const custom: Record<string, { name: string; price: number }[]> = {}
+            const staticNames = new Map(staticRestaurants.map(r => [r.id, new Set(r.items.map(i => i.name))]))
+            for (const row of itemsRes.data) {
+              const rid = row.restaurant_id as string
+              const name = row.name as string
+              if (!row.available) unavailable.push(`${rid}::${name}`)
+              if (!staticNames.get(rid)?.has(name)) {
+                custom[rid] = [...(custom[rid] ?? []), { name, price: Number(row.price) }]
+              }
+            }
+            next.unavailableDishes = unavailable
+            next.customDishes = custom
+          }
+
+          return next
+        })
+      } catch {
+        // Keep localStorage state if Supabase tables are not yet initialized.
+      }
+    }
+
+    void hydrateFromSupabase()
+    return () => { cancelled = true }
+  }, [])
+
   return {
     ...state,
     finishOnboarding: () => setState(current => ({ ...current, onboarded: true })),
@@ -76,46 +183,73 @@ function useStore() {
     submitOrder: (id: string, tip: number) => setState(current => {
       if (!current.address || !isDemoAddress(current.address) || !current.cart.length || current.orders.some(order => order.id === id)) return current
       const order = { id, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
+      void supabase?.from('orders').insert({
+        id: order.id,
+        items: order.items,
+        total: order.total,
+        tip,
+        address: order.address,
+        restaurant_stage: 'new',
+        courier_stage: 'offered',
+        created_at: order.created,
+      })
       return { ...current, orders: [order, ...current.orders], cart: [] }
     }),
-    setRestaurantOnline: (restaurantOnline: boolean) => setState(current => ({ ...current, restaurantOnline })),
-    setRestaurantOrderStage: (orderId: string, stage: RestaurantOrderStage) => setState(current => ({
-      ...current, restaurantOrderStages: { ...current.restaurantOrderStages, [orderId]: stage },
-    })),
+    setRestaurantOnline: (restaurantOnline: boolean) => {
+      void supabase?.from('restaurants').update({ is_online: restaurantOnline }).eq('id', 'watercourse')
+      setState(current => ({ ...current, restaurantOnline }))
+    },
+    setRestaurantOrderStage: (orderId: string, stage: RestaurantOrderStage) => {
+      void supabase?.from('orders').update({ restaurant_stage: stage }).eq('id', orderId)
+      setState(current => ({ ...current, restaurantOrderStages: { ...current.restaurantOrderStages, [orderId]: stage } }))
+    },
     addPartnerRestaurant: (restaurant: Omit<PartnerRestaurant, 'id'>) => setState(current => ({
       ...current, partnerRestaurants: [{ ...restaurant, id: 'partner-' + Date.now() }, ...current.partnerRestaurants],
     })),
-    addPartnerDish: (restaurantId: string, dish: { name: string; price: number }) => setState(current => {
-      if (restaurantId.startsWith('partner-')) {
-        return {
-          ...current,
-          partnerRestaurants: current.partnerRestaurants.map(r => r.id === restaurantId ? { ...r, items: [...r.items, dish] } : r),
-        }
+    addPartnerDish: (restaurantId: string, dish: { name: string; price: number }) => {
+      if (!restaurantId.startsWith('partner-')) {
+        void supabase?.from('menu_items').upsert({ restaurant_id: restaurantId, name: dish.name, price: dish.price, category: 'Mains', available: true }, { onConflict: 'restaurant_id,name' })
       }
-      const existing = current.customDishes[restaurantId] ?? []
-      return { ...current, customDishes: { ...current.customDishes, [restaurantId]: [...existing, dish] } }
-    }),
+      setState(current => {
+        if (restaurantId.startsWith('partner-')) {
+          return {
+            ...current,
+            partnerRestaurants: current.partnerRestaurants.map(r => r.id === restaurantId ? { ...r, items: [...r.items, dish] } : r),
+          }
+        }
+        const existing = current.customDishes[restaurantId] ?? []
+        return { ...current, customDishes: { ...current.customDishes, [restaurantId]: [...existing, dish] } }
+      })
+    },
     toggleDishAvailable: (restaurantId: string, dishName: string) => setState(current => {
       const key = `${restaurantId}::${dishName}`
       const exists = current.unavailableDishes.includes(key)
+      void supabase?.from('menu_items').update({ available: exists }).match({ restaurant_id: restaurantId, name: dishName })
       return { ...current, unavailableDishes: exists ? current.unavailableDishes.filter(v => v !== key) : [...current.unavailableDishes, key] }
     }),
-    setCourierOnline: (courierOnline: boolean) => setState(current => ({ ...current, courierOnline })),
-    setCourierTripStage: (orderId: string, stage: CourierTripStage) => setState(current => ({
-      ...current, courierTripStages: { ...current.courierTripStages, [orderId]: stage },
-    })),
-    updateCourierProfile: (profile: Partial<CourierProfile>) => setState(current => ({
-      ...current, courierProfile: { ...current.courierProfile, ...profile },
-    })),
-    addPayoutMethod: (method: Omit<PayoutMethod, 'id'>) => setState(current => {
+    setCourierOnline: (courierOnline: boolean) => {
+      void supabase?.from('courier_profiles').update({ is_online: courierOnline }).eq('id', 'default-courier')
+      setState(current => ({ ...current, courierOnline }))
+    },
+    setCourierTripStage: (orderId: string, stage: CourierTripStage) => {
+      void supabase?.from('orders').update({ courier_stage: stage }).eq('id', orderId)
+      setState(current => ({ ...current, courierTripStages: { ...current.courierTripStages, [orderId]: stage } }))
+    },
+    updateCourierProfile: (profile: Partial<CourierProfile>) => {
+      void supabase?.from('courier_profiles').update(profile).eq('id', 'default-courier')
+      setState(current => ({ ...current, courierProfile: { ...current.courierProfile, ...profile } }))
+    },
+    addPayoutMethod: (method: Omit<PayoutMethod, 'id'>) => {
       const id = 'payout-' + Date.now()
-      return { ...current, payoutMethods: [{ ...method, id }, ...current.payoutMethods], selectedPayoutId: id }
-    }),
+      void supabase?.from('payout_methods').insert({ id, ...method })
+      setState(current => ({ ...current, payoutMethods: [{ ...method, id }, ...current.payoutMethods], selectedPayoutId: id }))
+    },
     selectPayoutMethod: (selectedPayoutId: string) => setState(current => ({ ...current, selectedPayoutId })),
     requestPayout: (role: 'restaurant' | 'courier', amount: number) => setState(current => {
       if (amount <= 0) return current
       const method = current.payoutMethods.find(m => m.id === current.selectedPayoutId)?.label ?? 'Bank account'
       const record: PayoutRecord = { id: 'pay-' + Date.now(), role, amount, method, created: Date.now(), status: 'Settled' }
+      void supabase?.from('payout_records').insert({ id: record.id, role: record.role, amount: record.amount, method: record.method, status: record.status, created_at: record.created })
       return { ...current, payoutHistory: [record, ...current.payoutHistory] }
     }),
   }
