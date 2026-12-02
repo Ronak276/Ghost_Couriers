@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RestaurantOptions } from './RestaurantOptions'
 
-import { isOpen, media, money, restaurants, type Restaurant as RestaurantData } from '@/features/catalog/catalog'
+import { isOpen, media, money, type Restaurant as RestaurantData } from '@/features/catalog/catalog'
 import { useDelivery } from '@/features/cart/store'
 type MenuItem = RestaurantData['items'][number]
 function ItemForm({ item, restaurant, onClose }: { item: MenuItem; restaurant: RestaurantData; onClose: () => void }) {
@@ -30,7 +30,7 @@ function ItemForm({ item, restaurant, onClose }: { item: MenuItem; restaurant: R
 export function Restaurant() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { cart, favorites, toggleFavorite } = useDelivery()
+  const { cart, favorites, toggleFavorite, restaurants } = useDelivery()
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
@@ -76,6 +76,7 @@ export function Restaurant() {
 export function RestaurantItem() {
   const { id, itemIndex } = useParams()
   const navigate = useNavigate()
+  const { restaurants } = useDelivery()
   const restaurant = restaurants.find(entry => entry.id === id)
   const item = restaurant?.items[Number(itemIndex)]
   if (!restaurant || !item) return <div className="empty"><h1>Menu item unavailable</h1><Button asChild><Link to="/explore">Explore restaurants</Link></Button></div>

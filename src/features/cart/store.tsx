@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '@/lib/supabase'
-import { restaurants as staticRestaurants } from '@/features/catalog/catalog'
+import { restaurants as staticRestaurants, type Restaurant } from '@/features/catalog/catalog'
 export type Address = { street: string; unit: string; zip: string; instructions: string }
 export type CartItem = { id: string; restaurant: string; name: string; amount: number; quantity: number; option: string; notes: string }
 export type Order = { id: string; items: CartItem[]; total: number; address: Address; created: number }
@@ -81,6 +81,7 @@ function mergeItems(cart: CartItem[], items: CartItem[]) {
 }
 function useStore() {
   const [state, setState] = useState(loadState)
+  const [remoteRestaurants, setRemoteRestaurants] = useState<Restaurant[] | null>(null)
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Session state stays available. */ } }, [state])
 
   useEffect(() => {
@@ -91,16 +92,48 @@ function useStore() {
     async function hydrateFromSupabase() {
       if (!client) return
       try {
-        const [ordersRes, courierRes, methodsRes, payoutsRes, storeRes, itemsRes, sessionRes] = await Promise.all([
+        const [ordersRes, courierRes, methodsRes, payoutsRes, restaurantsRes, itemsRes, sessionRes] = await Promise.all([
           client.from('orders').select('*').order('created_at', { ascending: false }),
           client.from('courier_profiles').select('*').eq('id', 'default-courier').maybeSingle(),
           client.from('payout_methods').select('*').order('created_at', { ascending: false }),
           client.from('payout_records').select('*').order('created_at', { ascending: false }),
-          client.from('restaurants').select('id, is_online').eq('id', 'watercourse').maybeSingle(),
+          client.from('restaurants').select('*'),
           client.from('menu_items').select('restaurant_id, name, price, available'),
           client.from('customer_sessions').select('*').eq('client_id', getClientId()).maybeSingle(),
         ])
         if (cancelled) return
+
+        if (!restaurantsRes.error && restaurantsRes.data?.length) {
+          const orderIndex = new Map(staticRestaurants.map((r, i) => [r.id, i]))
+          const itemsByStore = new Map<string, { name: string; price: number }[]>()
+          if (!itemsRes.error && itemsRes.data) {
+            for (const row of itemsRes.data) {
+              const rid = row.restaurant_id as string
+              const list = itemsByStore.get(rid) ?? []
+              list.push({ name: row.name as string, price: Number(row.price) })
+              itemsByStore.set(rid, list)
+            }
+          }
+          const merged: Restaurant[] = restaurantsRes.data
+            .map(r => {
+              const fallback = staticRestaurants.find(s => s.id === r.id)
+              return {
+                id: r.id as string,
+                name: r.name as string,
+                cuisine: r.cuisine as string,
+                description: r.description as string,
+                image: r.image as string,
+                minutes: r.minutes as string,
+                hours: r.hours as string,
+                days: Array.isArray(r.days) ? r.days.map(Number) : (fallback?.days ?? [0, 1, 2, 3, 4, 5, 6]),
+                opens: Number(r.opens),
+                closes: Number(r.closes),
+                items: itemsByStore.get(r.id as string) ?? fallback?.items ?? [],
+              }
+            })
+            .sort((a, b) => (orderIndex.get(a.id) ?? 999) - (orderIndex.get(b.id) ?? 999))
+          setRemoteRestaurants(merged)
+        }
 
         setState(current => {
           const next = { ...current }
@@ -175,8 +208,9 @@ function useStore() {
             }))
           }
 
-          if (!storeRes.error && storeRes.data) {
-            next.restaurantOnline = Boolean(storeRes.data.is_online)
+          const watercourseRow = !restaurantsRes.error ? restaurantsRes.data?.find(r => r.id === 'watercourse') : null
+          if (watercourseRow) {
+            next.restaurantOnline = Boolean(watercourseRow.is_online)
           }
 
           if (!itemsRes.error && itemsRes.data) {
@@ -206,8 +240,19 @@ function useStore() {
     return () => { cancelled = true }
   }, [])
 
+  const restaurants = useMemo(() => {
+    const base = remoteRestaurants ?? staticRestaurants
+    return base.map(r => {
+      const seen = new Set(r.items.map(i => i.name))
+      const extra = (state.customDishes[r.id] ?? []).filter(d => !seen.has(d.name))
+      const combined = [...r.items, ...extra].filter(item => !state.unavailableDishes.includes(`${r.id}::${item.name}`))
+      return { ...r, items: combined }
+    })
+  }, [remoteRestaurants, state.customDishes, state.unavailableDishes])
+
   return {
     ...state,
+    restaurants,
     finishOnboarding: () => setState(current => {
       const next = { ...current, onboarded: true }
       syncCustomerSession(next)

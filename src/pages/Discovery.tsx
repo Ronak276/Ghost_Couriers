@@ -6,7 +6,7 @@ import { RestaurantPhotos } from '@/components/motion/RestaurantPhotos'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useDelivery } from '@/features/cart/store'
-import { cuisines, isOpen, media, money, restaurants, type Restaurant } from '@/features/catalog/catalog'
+import { cuisines, isOpen, media, money, type Restaurant } from '@/features/catalog/catalog'
 
 const previews: Record<string, { photo: string; rating: string; distance: string; discount: number }> = {
   watercourse: { photo: 'poke', rating: '4.6', distance: '2.1', discount: 30 },
@@ -101,7 +101,7 @@ function useHorizontalSlide<T extends HTMLElement>() {
 export function Discovery({ home = false }: { home?: boolean }) {
   const [params, setParams] = useSearchParams()
   const [playing, setPlaying] = useState(true)
-  const { favorites, hiddenRestaurants } = useDelivery()
+  const { favorites, hiddenRestaurants, restaurants } = useDelivery()
   const query = params.get('q') ?? ''
   const cuisine = params.get('cuisine') ?? 'All'
   const filter = (key: string, value: string) => setParams(current => {

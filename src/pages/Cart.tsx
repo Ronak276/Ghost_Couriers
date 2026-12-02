@@ -4,7 +4,7 @@ import { LuBanknote, LuChevronLeft, LuCreditCard, LuMail, LuMapPin, LuMinus, LuP
 import { motion, useReducedMotion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { media, money, restaurants } from '@/features/catalog/catalog'
+import { media, money } from '@/features/catalog/catalog'
 import { isDemoAddress, totals, useDelivery } from '@/features/cart/store'
 const steps = ['Delivery', 'Payment', 'Review'] as const
 const paymentMethods = [
@@ -18,7 +18,7 @@ function Summary({ values }: { values: ReturnType<typeof totals> }) {
   return <dl className="summary">{Object.entries(values).map(([key, amount]) => <div key={key} className={key === 'total' ? 'total' : ''}><dt>{key === 'fee' ? 'Delivery fee' : key.charAt(0).toUpperCase() + key.slice(1)}</dt><dd>{money(amount)}</dd></div>)}</dl>
 }
 export function Cart({ checkout = false }: { checkout?: boolean }) {
-  const { cart, address, setQuantity, submitOrder } = useDelivery()
+  const { cart, address, setQuantity, submitOrder, restaurants } = useDelivery()
   const { openAddress } = useOutletContext<{ openAddress: () => void }>()
   const [tip, setTip] = useState(0)
   const [email, setEmail] = useState('')

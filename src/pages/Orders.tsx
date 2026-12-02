@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LuBike, LuCheck, LuChevronLeft, LuChevronRight, LuClock3, LuHouse, LuMapPin, LuPhone, LuReceiptText, LuStar, LuStore, LuUtensils } from 'react-icons/lu'
 import { Button } from '@/components/ui/button'
-import { media, money, restaurants } from '@/features/catalog/catalog'
+import { media, money } from '@/features/catalog/catalog'
 import { useDelivery } from '@/features/cart/store'
 
 const statuses = [
@@ -63,7 +63,7 @@ function LiveTrackingMap({ progress, restaurantName, address, active }: { progre
 
 export function Orders({ detail = false }: { detail?: boolean }) {
   const { id } = useParams()
-  const { orders, addItems } = useDelivery()
+  const { orders, addItems, restaurants } = useDelivery()
   const navigate = useNavigate()
   const [now, setNow] = useState(Date.now)
   const [manualStep, setManualStep] = useState<number | null>(null)

@@ -1,11 +1,10 @@
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { LuBell, LuBike, LuChevronLeft, LuChevronRight, LuHeart, LuLayoutGrid, LuMail, LuMapPin, LuMessageSquare, LuPhone, LuRotateCcw, LuShoppingBag, LuStore, LuUserRound } from 'react-icons/lu'
 import { Button } from '@/components/ui/button'
-import { restaurants } from '@/features/catalog/catalog'
 import { useDelivery } from '@/features/cart/store'
 
 export function Profile() {
-  const { address, savedAddresses, notifications, setNotifications, cart, hiddenRestaurants, setRestaurantHidden } = useDelivery()
+  const { address, savedAddresses, notifications, setNotifications, cart, hiddenRestaurants, setRestaurantHidden, restaurants } = useDelivery()
   const { openAddress } = useOutletContext<{ openAddress: () => void }>()
   const navigate = useNavigate()
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0)
