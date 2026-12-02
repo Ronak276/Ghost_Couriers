@@ -1,13 +1,17 @@
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
-import { LuBell, LuBike, LuChevronLeft, LuChevronRight, LuHeart, LuLayoutGrid, LuMail, LuMapPin, LuMessageSquare, LuPhone, LuRotateCcw, LuShoppingBag, LuStore, LuUserRound } from 'react-icons/lu'
+import { LuBell, LuBike, LuChevronLeft, LuChevronRight, LuHeart, LuLayoutGrid, LuLogIn, LuLogOut, LuMail, LuMapPin, LuMessageSquare, LuPhone, LuRotateCcw, LuShoppingBag, LuStore, LuUserRound } from 'react-icons/lu'
 import { Button } from '@/components/ui/button'
 import { useDelivery } from '@/features/cart/store'
 
 export function Profile() {
-  const { address, savedAddresses, notifications, setNotifications, cart, hiddenRestaurants, setRestaurantHidden, restaurants } = useDelivery()
+  const { address, savedAddresses, notifications, setNotifications, cart, hiddenRestaurants, setRestaurantHidden, restaurants, user, signOut } = useDelivery()
   const { openAddress } = useOutletContext<{ openAddress: () => void }>()
   const navigate = useNavigate()
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0)
+  const displayName = (user?.user_metadata?.full_name as string | undefined) || user?.email || 'Ghost Couriers Guest'
+  const displaySub = user?.email
+    ? `${user.email}${address ? ` · ${address.street}` : ''}`
+    : address ? `${address.street}, ${address.zip}` : 'Denver, CO · Demo account'
 
   return <div className="detail profile-screen">
     <header className="screen-bar">
@@ -19,9 +23,14 @@ export function Profile() {
     <div className="profile-hero-card">
       <span className="profile-avatar" aria-hidden="true"><LuUserRound /></span>
       <div className="profile-hero-copy">
-        <strong>Ghost Couriers Guest</strong>
-        <small>{address ? `${address.street}, ${address.zip}` : 'Denver, CO · Demo account'}</small>
+        <strong>{displayName}</strong>
+        <small>{displaySub}</small>
       </div>
+      {user ? (
+        <Button variant="outline" onClick={async () => { await signOut(); navigate('/auth') }}><LuLogOut /> Sign out</Button>
+      ) : (
+        <Button asChild variant="outline"><Link to="/auth"><LuLogIn /> Sign in</Link></Button>
+      )}
     </div>
 
     <div className="profile-group">

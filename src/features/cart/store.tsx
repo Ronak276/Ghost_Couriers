@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { User } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { restaurants as staticRestaurants, type Restaurant } from '@/features/catalog/catalog'
 export type Address = { street: string; unit: string; zip: string; instructions: string }
@@ -31,7 +32,8 @@ const initialState: State = {
 const storageKey = 'ghost-couriers:v1'
 const clientIdKey = 'ghost-couriers:client-id'
 
-function getClientId(): string {
+function getClientId(userId?: string | null): string {
+  if (userId) return userId
   try {
     const existing = localStorage.getItem(clientIdKey)
     if (existing) return existing
@@ -43,10 +45,10 @@ function getClientId(): string {
   }
 }
 
-function syncCustomerSession(next: State) {
+function syncCustomerSession(next: State, userId?: string | null) {
   if (!supabase) return
   void supabase.from('customer_sessions').upsert({
-    client_id: getClientId(),
+    client_id: getClientId(userId),
     address: next.address,
     saved_addresses: next.savedAddresses,
     favorites: next.favorites,
@@ -81,8 +83,19 @@ function mergeItems(cart: CartItem[], items: CartItem[]) {
 }
 function useStore() {
   const [state, setState] = useState(loadState)
+  const [user, setUser] = useState<User | null>(null)
   const [remoteRestaurants, setRemoteRestaurants] = useState<Restaurant[] | null>(null)
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(state)) } catch { /* Session state stays available. */ } }, [state])
+
+  useEffect(() => {
+    const client = supabase
+    if (!client) return
+    void client.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null)
+    })
+    return () => subscription.unsubscribe()
+  }, [])
 
   useEffect(() => {
     const client = supabase
@@ -99,7 +112,7 @@ function useStore() {
           client.from('payout_records').select('*').order('created_at', { ascending: false }),
           client.from('restaurants').select('*'),
           client.from('menu_items').select('restaurant_id, name, price, available'),
-          client.from('customer_sessions').select('*').eq('client_id', getClientId()).maybeSingle(),
+          client.from('customer_sessions').select('*').eq('client_id', getClientId(user?.id)).maybeSingle(),
         ])
         if (cancelled) return
 
@@ -238,7 +251,7 @@ function useStore() {
 
     void hydrateFromSupabase()
     return () => { cancelled = true }
-  }, [])
+  }, [user?.id])
 
   const restaurants = useMemo(() => {
     const base = remoteRestaurants ?? staticRestaurants
@@ -252,23 +265,28 @@ function useStore() {
 
   return {
     ...state,
+    user,
+    signOut: async () => {
+      await supabase?.auth.signOut()
+      setUser(null)
+    },
     restaurants,
     finishOnboarding: () => setState(current => {
       const next = { ...current, onboarded: true }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     saveAddress: (address: Address) => setState(current => {
       const key = (value: Address) => [value.street, value.unit, value.zip].join('|').toLowerCase()
       const next = { ...current, address, savedAddresses: [address, ...current.savedAddresses.filter(saved => key(saved) !== key(address))] }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     toggleFavorite: (id: string) => setState(current => {
       const next = {
         ...current, favorites: current.favorites.includes(id) ? current.favorites.filter(value => value !== id) : [...current.favorites, id],
       }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     setRestaurantHidden: (id: string, hidden: boolean) => setState(current => {
@@ -278,24 +296,24 @@ function useStore() {
           ? [...new Set([...current.hiddenRestaurants, id])]
           : current.hiddenRestaurants.filter(value => value !== id),
       }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     setNotifications: (notifications: boolean) => setState(current => {
       const next = { ...current, notifications }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     addItems: (items: CartItem[]) => setState(current => {
       const next = { ...current, cart: mergeItems(current.cart, items) }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     setQuantity: (id: string, quantity: number) => setState(current => {
       const next = {
         ...current, cart: current.cart.map(item => item.id === id ? { ...item, quantity } : item).filter(item => item.quantity > 0),
       }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     submitOrder: (id: string, tip: number, email = '', paymentMethod = '') => setState(current => {
@@ -303,19 +321,19 @@ function useStore() {
       const order = { id, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
       void supabase?.from('orders').insert({
         id: order.id,
-        client_id: getClientId(),
+        client_id: getClientId(user?.id),
         items: order.items,
         total: order.total,
         tip,
         address: order.address,
-        email: email || null,
+        email: email || user?.email || null,
         payment_method: paymentMethod || null,
         restaurant_stage: 'new',
         courier_stage: 'offered',
         created_at: order.created,
       })
       const next = { ...current, orders: [order, ...current.orders], cart: [] }
-      syncCustomerSession(next)
+      syncCustomerSession(next, user?.id)
       return next
     }),
     setRestaurantOnline: (restaurantOnline: boolean) => {

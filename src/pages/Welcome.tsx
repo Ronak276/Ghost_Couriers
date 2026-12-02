@@ -27,13 +27,13 @@ export function Welcome() {
   }, [api])
   const finish = () => { finishOnboarding(); navigate('/customer', { replace: true }) }
   return <main className="welcome"><div className="welcome-shell">
-    <div className="welcome-toolbar"><Button variant="outline" onClick={finish}>Skip</Button></div>
+    <div className="welcome-toolbar"><Button variant="outline" onClick={finish}>Continue as guest</Button></div>
     <div className="carousel-viewport" ref={ref}><div className="carousel-track">
       {steps.map((step, index) => <div className="welcome-slide" key={step.title} aria-hidden={index !== active}>
         <img src={media(step.image)} alt="" /><div className="welcome-copy"><h1>{step.title}</h1><p>{step.detail}</p></div>
       </div>)}
     </div></div>
     <div className="welcome-footer">{steps.length > 1 && <div className="carousel-dots">{steps.map((step, index) => <button type="button" key={step.title} aria-label={`Go to onboarding step ${index + 1}`} aria-pressed={index === active} onClick={() => api?.scrollTo(index, !!reduced)} />)}</div>}
-      <SlideAction label="Get Started" onAdvance={() => active === steps.length - 1 ? finish() : api?.scrollNext(!!reduced)} /></div>
+      <SlideAction label="Get Started" onAdvance={() => active === steps.length - 1 ? navigate('/auth') : api?.scrollNext(!!reduced)} /></div>
   </div></main>
 }

@@ -18,10 +18,10 @@ function Summary({ values }: { values: ReturnType<typeof totals> }) {
   return <dl className="summary">{Object.entries(values).map(([key, amount]) => <div key={key} className={key === 'total' ? 'total' : ''}><dt>{key === 'fee' ? 'Delivery fee' : key.charAt(0).toUpperCase() + key.slice(1)}</dt><dd>{money(amount)}</dd></div>)}</dl>
 }
 export function Cart({ checkout = false }: { checkout?: boolean }) {
-  const { cart, address, setQuantity, submitOrder, restaurants } = useDelivery()
+  const { cart, address, setQuantity, submitOrder, restaurants, user } = useDelivery()
   const { openAddress } = useOutletContext<{ openAddress: () => void }>()
   const [tip, setTip] = useState(0)
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => user?.email ?? '')
   const [payment, setPayment] = useState('')
   const [direction, setDirection] = useState(1)
   const [params, setParams] = useSearchParams()

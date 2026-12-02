@@ -13,6 +13,7 @@ import { RestaurantWorkspace } from '@/pages/RestaurantWorkspace'
 import { CourierWorkspace } from '@/pages/CourierWorkspace'
 import { PhoneFrame } from '@/layouts/PhoneFrame'
 import { Splash, Welcome } from '@/pages/Welcome'
+import { Auth } from '@/pages/Auth'
 function Screens() {
   const { onboarded } = useDelivery()
   const { pathname } = useLocation()
@@ -29,6 +30,7 @@ function Screens() {
   }, [navigate, starting])
   useEffect(() => { window.scrollTo(0, 0); document.querySelector('.phone-scroll')?.scrollTo(0, 0) }, [pathname])
   if (starting) return <Splash />
+  if (pathname === '/auth') return <Auth />
   if (pathname === '/welcome' || (!onboarded && pathname === '/customer')) return <Welcome />
   return <Routes>
     <Route element={<AppLayout />}>
