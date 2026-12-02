@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase'
 import { restaurants as staticRestaurants, type Restaurant } from '@/features/catalog/catalog'
 export type Address = { street: string; unit: string; zip: string; instructions: string }
 export type CartItem = { id: string; restaurant: string; name: string; amount: number; quantity: number; option: string; notes: string }
-export type Order = { id: string; items: CartItem[]; total: number; address: Address; created: number }
+export type Order = { id: string; clientId?: string | null; items: CartItem[]; total: number; address: Address; created: number }
 export type PartnerRestaurant = { id: string; name: string; cuisine: string; description: string; image: string; minutes: string; hours: string; items: { name: string; price: number }[] }
 export type RestaurantOrderStage = 'new' | 'preparing' | 'ready' | 'completed' | 'rejected'
 export type CourierTripStage = 'offered' | 'to_pickup' | 'picked_up' | 'delivered'
@@ -45,19 +45,29 @@ function getClientId(userId?: string | null): string {
   }
 }
 
+function runMutation(query: PromiseLike<{ error: { message: string } | null }> | undefined, label: string) {
+  if (!query) return
+  void Promise.resolve(query).then(({ error }) => {
+    if (error) console.error(`[Supabase ${label}]`, error.message)
+  })
+}
+
 function syncCustomerSession(next: State, userId?: string | null) {
   if (!supabase) return
-  void supabase.from('customer_sessions').upsert({
-    client_id: getClientId(userId),
-    address: next.address,
-    saved_addresses: next.savedAddresses,
-    favorites: next.favorites,
-    hidden_restaurants: next.hiddenRestaurants,
-    cart: next.cart,
-    onboarded: next.onboarded,
-    notifications: next.notifications,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'client_id' })
+  runMutation(
+    supabase.from('customer_sessions').upsert({
+      client_id: getClientId(userId),
+      address: next.address,
+      saved_addresses: next.savedAddresses,
+      favorites: next.favorites,
+      hidden_restaurants: next.hiddenRestaurants,
+      cart: next.cart,
+      onboarded: next.onboarded,
+      notifications: next.notifications,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'client_id' }),
+    'customer_sessions.upsert',
+  )
 }
 
 function loadState(): State {
@@ -172,6 +182,7 @@ function useStore() {
           if (!ordersRes.error && ordersRes.data) {
             next.orders = ordersRes.data.map(row => ({
               id: row.id as string,
+              clientId: (row.client_id as string | null) ?? null,
               items: (row.items ?? []) as CartItem[],
               total: Number(row.total),
               address: row.address as Address,
@@ -263,8 +274,15 @@ function useStore() {
     })
   }, [remoteRestaurants, state.customDishes, state.unavailableDishes])
 
+  const activeClientId = getClientId(user?.id)
+  const customerOrders = useMemo(
+    () => state.orders.filter(order => order.clientId === activeClientId),
+    [state.orders, activeClientId],
+  )
+
   return {
     ...state,
+    customerOrders,
     user,
     signOut: async () => {
       await supabase?.auth.signOut()
@@ -318,30 +336,34 @@ function useStore() {
     }),
     submitOrder: (id: string, tip: number, email = '', paymentMethod = '') => setState(current => {
       if (!current.address || !isDemoAddress(current.address) || !current.cart.length || current.orders.some(order => order.id === id)) return current
-      const order = { id, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
-      void supabase?.from('orders').insert({
-        id: order.id,
-        client_id: getClientId(user?.id),
-        items: order.items,
-        total: order.total,
-        tip,
-        address: order.address,
-        email: email || user?.email || null,
-        payment_method: paymentMethod || null,
-        restaurant_stage: 'new',
-        courier_stage: 'offered',
-        created_at: order.created,
-      })
+      const clientId = getClientId(user?.id)
+      const order: Order = { id, clientId, items: current.cart, total: totals(current.cart, tip).total, address: current.address, created: Date.now() }
+      runMutation(
+        supabase?.from('orders').upsert({
+          id: order.id,
+          client_id: clientId,
+          items: order.items,
+          total: order.total,
+          tip,
+          address: order.address,
+          email: email || user?.email || null,
+          payment_method: paymentMethod || null,
+          restaurant_stage: 'new',
+          courier_stage: 'offered',
+          created_at: order.created,
+        }, { onConflict: 'id' }),
+        'orders.upsert',
+      )
       const next = { ...current, orders: [order, ...current.orders], cart: [] }
       syncCustomerSession(next, user?.id)
       return next
     }),
     setRestaurantOnline: (restaurantOnline: boolean) => {
-      void supabase?.from('restaurants').update({ is_online: restaurantOnline }).eq('id', 'watercourse')
+      runMutation(supabase?.from('restaurants').update({ is_online: restaurantOnline }).eq('id', 'watercourse'), 'restaurants.update')
       setState(current => ({ ...current, restaurantOnline }))
     },
     setRestaurantOrderStage: (orderId: string, stage: RestaurantOrderStage) => {
-      void supabase?.from('orders').update({ restaurant_stage: stage }).eq('id', orderId)
+      runMutation(supabase?.from('orders').update({ restaurant_stage: stage }).eq('id', orderId), 'orders.restaurant_stage')
       setState(current => ({ ...current, restaurantOrderStages: { ...current.restaurantOrderStages, [orderId]: stage } }))
     },
     addPartnerRestaurant: (restaurant: Omit<PartnerRestaurant, 'id'>) => setState(current => ({
@@ -349,7 +371,7 @@ function useStore() {
     })),
     addPartnerDish: (restaurantId: string, dish: { name: string; price: number; category?: string }) => {
       if (!restaurantId.startsWith('partner-')) {
-        void supabase?.from('menu_items').upsert({ restaurant_id: restaurantId, name: dish.name, price: dish.price, category: dish.category ?? 'Mains', available: true }, { onConflict: 'restaurant_id,name' })
+        runMutation(supabase?.from('menu_items').upsert({ restaurant_id: restaurantId, name: dish.name, price: dish.price, category: dish.category ?? 'Mains', available: true }, { onConflict: 'restaurant_id,name' }), 'menu_items.upsert')
       }
       setState(current => {
         if (restaurantId.startsWith('partner-')) {
@@ -365,24 +387,24 @@ function useStore() {
     toggleDishAvailable: (restaurantId: string, dishName: string) => setState(current => {
       const key = `${restaurantId}::${dishName}`
       const exists = current.unavailableDishes.includes(key)
-      void supabase?.from('menu_items').update({ available: exists }).match({ restaurant_id: restaurantId, name: dishName })
+      runMutation(supabase?.from('menu_items').update({ available: exists }).match({ restaurant_id: restaurantId, name: dishName }), 'menu_items.update')
       return { ...current, unavailableDishes: exists ? current.unavailableDishes.filter(v => v !== key) : [...current.unavailableDishes, key] }
     }),
     setCourierOnline: (courierOnline: boolean) => {
-      void supabase?.from('courier_profiles').update({ is_online: courierOnline }).eq('id', 'default-courier')
+      runMutation(supabase?.from('courier_profiles').update({ is_online: courierOnline }).eq('id', 'default-courier'), 'courier_profiles.online')
       setState(current => ({ ...current, courierOnline }))
     },
     setCourierTripStage: (orderId: string, stage: CourierTripStage) => {
-      void supabase?.from('orders').update({ courier_stage: stage }).eq('id', orderId)
+      runMutation(supabase?.from('orders').update({ courier_stage: stage }).eq('id', orderId), 'orders.courier_stage')
       setState(current => ({ ...current, courierTripStages: { ...current.courierTripStages, [orderId]: stage } }))
     },
     updateCourierProfile: (profile: Partial<CourierProfile>) => {
-      void supabase?.from('courier_profiles').update(profile).eq('id', 'default-courier')
+      runMutation(supabase?.from('courier_profiles').update(profile).eq('id', 'default-courier'), 'courier_profiles.update')
       setState(current => ({ ...current, courierProfile: { ...current.courierProfile, ...profile } }))
     },
     addPayoutMethod: (method: Omit<PayoutMethod, 'id'>) => {
       const id = 'payout-' + Date.now()
-      void supabase?.from('payout_methods').insert({ id, ...method })
+      runMutation(supabase?.from('payout_methods').insert({ id, ...method }), 'payout_methods.insert')
       setState(current => ({ ...current, payoutMethods: [{ ...method, id }, ...current.payoutMethods], selectedPayoutId: id }))
     },
     selectPayoutMethod: (selectedPayoutId: string) => setState(current => ({ ...current, selectedPayoutId })),
@@ -390,7 +412,7 @@ function useStore() {
       if (amount <= 0) return current
       const method = current.payoutMethods.find(m => m.id === current.selectedPayoutId)?.label ?? 'Bank account'
       const record: PayoutRecord = { id: 'pay-' + Date.now(), role, amount, method, created: Date.now(), status: 'Settled' }
-      void supabase?.from('payout_records').insert({ id: record.id, role: record.role, amount: record.amount, method: record.method, status: record.status, created_at: record.created })
+      runMutation(supabase?.from('payout_records').insert({ id: record.id, role: record.role, amount: record.amount, method: record.method, status: record.status, created_at: record.created }), 'payout_records.insert')
       return { ...current, payoutHistory: [record, ...current.payoutHistory] }
     }),
   }

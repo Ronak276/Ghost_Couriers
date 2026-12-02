@@ -63,7 +63,7 @@ function LiveTrackingMap({ progress, restaurantName, address, active }: { progre
 
 export function Orders({ detail = false }: { detail?: boolean }) {
   const { id } = useParams()
-  const { orders, addItems, restaurants } = useDelivery()
+  const { customerOrders: orders, addItems, restaurants } = useDelivery()
   const navigate = useNavigate()
   const [now, setNow] = useState(Date.now)
   const [manualStep, setManualStep] = useState<number | null>(null)
