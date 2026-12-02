@@ -4,12 +4,14 @@ import { LuBanknote, LuChevronLeft, LuCreditCard, LuMail, LuMapPin, LuMinus, LuP
 import { motion, useReducedMotion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { CardElement, Elements, useElements, useStripe } from '@stripe/react-stripe-js'
 import { media, money } from '@/features/catalog/catalog'
 import { isDemoAddress, totals, useDelivery } from '@/features/cart/store'
+import { isStripeConfigured, stripeClientPromise } from '@/lib/stripe'
+import { supabase } from '@/lib/supabase'
 const steps = ['Delivery', 'Payment', 'Review'] as const
 const paymentMethods = [
-  { id: 'visa', label: 'Demo Visa •••• 4242', detail: 'Credit card · No real charge', Icon: LuCreditCard },
-  { id: 'mastercard', label: 'Demo Mastercard •••• 8819', detail: 'Debit card · No real charge', Icon: LuCreditCard },
+  { id: 'card', label: 'Credit or Debit Card', detail: isStripeConfigured ? 'Stripe Test Mode · Enter 4242…' : 'Demo card · No real charge', Icon: LuCreditCard },
   { id: 'upi', label: 'UPI (GPay / PhonePe)', detail: 'Instant UPI transfer · Demo', Icon: LuSmartphone },
   { id: 'cod', label: 'Cash on Delivery', detail: 'Pay when your order arrives', Icon: LuBanknote },
 ] as const
@@ -18,11 +20,24 @@ function Summary({ values }: { values: ReturnType<typeof totals> }) {
   return <dl className="summary">{Object.entries(values).map(([key, amount]) => <div key={key} className={key === 'total' ? 'total' : ''}><dt>{key === 'fee' ? 'Delivery fee' : key.charAt(0).toUpperCase() + key.slice(1)}</dt><dd>{money(amount)}</dd></div>)}</dl>
 }
 export function Cart({ checkout = false }: { checkout?: boolean }) {
+  return (
+    <Elements stripe={stripeClientPromise}>
+      <CartInner checkout={checkout} />
+    </Elements>
+  )
+}
+
+function CartInner({ checkout = false }: { checkout?: boolean }) {
   const { cart, address, setQuantity, submitOrder, restaurants, user } = useDelivery()
   const { openAddress } = useOutletContext<{ openAddress: () => void }>()
+  const stripe = useStripe()
+  const elements = useElements()
   const [tip, setTip] = useState(0)
   const [email, setEmail] = useState(() => user?.email ?? '')
   const [payment, setPayment] = useState('')
+  const [stripePm, setStripePm] = useState<{ id: string; label: string } | null>(null)
+  const [cardError, setCardError] = useState('')
+  const [placing, setPlacing] = useState(false)
   const [direction, setDirection] = useState(1)
   const [params, setParams] = useSearchParams()
   const reduce = useReducedMotion()
@@ -71,13 +86,58 @@ export function Cart({ checkout = false }: { checkout?: boolean }) {
     <Summary values={values} />
     <div className="cart-cta"><Button asChild className="wide"><Link to="/checkout">Continue to checkout · {money(values.total)}</Link></Button></div>
   </div>
-  return <motion.form key={step} className="detail checkout-screen" initial={reduce ? false : { opacity: 0, x: direction * 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduce ? 0 : 0.26 }} onSubmit={event => {
+  return <motion.form key={step} className="detail checkout-screen" initial={reduce ? false : { opacity: 0, x: direction * 12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduce ? 0 : 0.26 }} onSubmit={async event => {
     event.preventDefault()
+    setCardError('')
+    if (index === 1 && payment === 'Credit or Debit Card' && isStripeConfigured) {
+      if (!stripe || !elements) { setCardError('Stripe is still loading. Please wait a moment.'); return }
+      const cardElement = elements.getElement(CardElement)
+      if (!cardElement) { setCardError('Please enter your card details.'); return }
+      setPlacing(true)
+      const { error, paymentMethod } = await stripe.createPaymentMethod({
+        type: 'card',
+        card: cardElement,
+        billing_details: { email: email.trim() },
+      })
+      setPlacing(false)
+      if (error || !paymentMethod) {
+        setCardError(error?.message ?? 'Please check your card details.')
+        return
+      }
+      const brand = paymentMethod.card?.brand ? paymentMethod.card.brand.charAt(0).toUpperCase() + paymentMethod.card.brand.slice(1) : 'Card'
+      const last4 = paymentMethod.card?.last4 ?? '4242'
+      setStripePm({ id: paymentMethod.id, label: `${brand} •••• ${last4}` })
+      go(index + 1)
+      return
+    }
     if (index < steps.length - 1) { go(index + 1); return }
     if (!addressReady || !emailReady || !payment || submitting.current) return
     submitting.current = true
+    setPlacing(true)
     const id = crypto.randomUUID()
-    submitOrder(id, tip, email.trim(), payment)
+    let paymentLabel = stripePm?.label ?? payment
+    if (payment === 'Credit or Debit Card' && isStripeConfigured && stripePm) {
+      try {
+        if (stripe && supabase) {
+          const { data, error } = await supabase.functions.invoke('create-payment-intent', {
+            body: { amount: values.total, currency: 'usd', orderId: id, email: email.trim() },
+          })
+          if (!error && data?.clientSecret) {
+            const { paymentIntent } = await stripe.confirmCardPayment(data.clientSecret, {
+              payment_method: stripePm.id,
+            })
+            if (paymentIntent?.id) paymentLabel = `${stripePm.label} · ${paymentIntent.id}`
+          } else {
+            paymentLabel = `${stripePm.label} · Stripe Test`
+          }
+        } else {
+          paymentLabel = `${stripePm.label} · Stripe Test`
+        }
+      } catch {
+        paymentLabel = `${stripePm.label} · Stripe Test`
+      }
+    }
+    submitOrder(id, tip, email.trim(), paymentLabel)
     navigate('/orders/' + id, { replace: true })
   }}>
     {screenBar(step === 'Review' ? 'Review your order' : step)}
@@ -120,15 +180,34 @@ export function Cart({ checkout = false }: { checkout?: boolean }) {
           return <label className="payment-option" data-selected={selected} key={id}>
             <span className="checkout-icon-badge" aria-hidden="true"><Icon /></span>
             <span className="payment-option-copy"><strong>{label}</strong><small>{detail}</small></span>
-            <input type="radio" name="payment" checked={selected} onChange={() => setPayment(label)} />
+            <input type="radio" name="payment" checked={selected} onChange={() => { setPayment(label); setCardError('') }} />
           </label>
         })}
       </div>
+      {payment === 'Credit or Debit Card' && isStripeConfigured && (
+        <div className="checkout-card stripe-card-box">
+          <p className="payment-heading">Card details (Stripe Test Mode)</p>
+          <div className="stripe-element-wrap">
+            <CardElement
+              onChange={() => { if (cardError) setCardError('') }}
+              options={{
+                hidePostalCode: true,
+                style: {
+                  base: { fontSize: '15px', color: '#211c18', fontFamily: 'inherit', '::placeholder': { color: '#8f8378' } },
+                  invalid: { color: '#c83c14' },
+                },
+              }}
+            />
+          </div>
+          <small className="stripe-test-hint">Test card: 4242 4242 4242 4242 · any future MM/YY · any CVC</small>
+          {cardError && <p className="error-text" role="alert">{cardError}</p>}
+        </div>
+      )}
     </>}
-    {step === 'Review' && <>{items}<div className="list-row"><span><strong>{address?.street}</strong><small>{email} · {payment}</small></span></div><Summary values={values} /></>}
+    {step === 'Review' && <>{items}<div className="list-row"><span><strong>{address?.street}</strong><small>{email} · {stripePm && payment === 'Credit or Debit Card' ? stripePm.label : payment}</small></span></div><Summary values={values} /></>}
     <div className="checkout-actions">
       {index ? <Button type="button" variant="outline" onClick={() => go(index - 1)}>Previous</Button> : <Button asChild variant="outline"><Link to="/cart">Previous</Link></Button>}
-      <Button type="submit" disabled={(index === 0 && (!addressReady || !emailReady)) || (index === 1 && !payment)}>{index === steps.length - 1 ? 'Place demo order' : 'Next'}</Button>
+      <Button type="submit" disabled={placing || (index === 0 && (!addressReady || !emailReady)) || (index === 1 && !payment)}>{placing ? 'Processing…' : index === steps.length - 1 ? (isStripeConfigured && payment === 'Credit or Debit Card' ? 'Pay & place order' : 'Place demo order') : 'Next'}</Button>
     </div>
   </motion.form>
 }

@@ -398,6 +398,9 @@ input[type=checkbox],input[type=radio]{accent-color:var(--orange)}
 .payment-option-copy strong{font-size:.93rem;color:var(--ink)}
 .payment-option-copy small{font-size:.8rem;color:var(--muted)}
 .payment-option input[type=radio]{accent-color:var(--orange);width:18px;height:18px;flex:none;margin:0}
+.stripe-card-box{display:grid;gap:8px}
+.stripe-element-wrap{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fffaf5}
+.stripe-test-hint{font-size:.78rem;color:var(--muted)}
 .order-track-screen{display:grid}
 .order-track-hero{position:relative;height:240px;overflow:hidden;border-radius:0 0 24px 24px;border-bottom:1px solid var(--line)}
 .tracking-map{position:relative;width:100%;height:100%;background:#ebe4da}
